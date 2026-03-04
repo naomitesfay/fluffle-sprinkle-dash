@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Fluffle's Sprinkle Dash</title>
+<style>
+body {
+    margin: 0;
+    overflow: hidden;
+    background: linear-gradient(to top, #ffd6f6, #aee2ff);
+    font-family: Arial;
+}
+
+canvas {
+    display: block;
+    margin: 0 auto;
+}
+
+#ui {
+    position: absolute;
+    top: 20px;
+    left: 20px;
+    font-size: 22px;
+    color: white;
+    text-shadow: 2px 2px 5px black;
+}
+
+#gameOver {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 42px;
+    color: white;
+    display: none;
+    text-align: center;
+}
+button {
+    padding: 10px 20px;
+    font-size: 18px;
+    border-radius: 10px;
+}
+</style>
+</head>
+<body>
+
+<div id="ui">
+Score: 0<br>
+High Score: <span id="highScore">0</span>
+</div>
+
+<div id="gameOver">
+Game Over!<br><br>
+<button onclick="restartGame()">Restart</button>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+let gravity = 0.7;
+let baseSpeed = 6;
+let gameSpeed = baseSpeed;
+let score = 0;
+let gameRunning = true;
+let freezeTimer = 0;
+let megaJump = false;
+
+let highScore = localStorage.getItem("fluffleHighScore") || 0;
+document.getElementById("highScore").innerText = highScore;
+
+/* ---------- LOAD IMAGE ---------- */
+const playerImg = new Image();
+playerImg.src = "player.png";
+
+/* ---------- SOUNDS ---------- */
+const jumpSound = new Audio("https://actions.google.com/sounds/v1/cartoon/wood_plank_flicks.ogg");
+const collectSound = new Audio("https://actions.google.com/sounds/v1/cartoon/pop.ogg");
+const gameOverSound = new Audio("https://actions.google.com/sounds/v1/cartoon/concussive_drum_hit.ogg");
+const powerSound = new Audio("https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg");
+
+/* ---------- PLAYER ---------- */
+const player = {
+    x: 150,
+    y: canvas.height - 150,
+    width: 80,
+    height: 80,
+    velocityY: 0,
+    jumping: false
+};
+
+/* ---------- INPUT ---------- */
+function jump() {
+    if (!player.jumping && gameRunning) {
+        player.velocityY = megaJump ? -22 : -16;
+        player.jumping = true;
+        jumpSound.play();
+    }
+}
+
+window.addEventListener("keydown", e => {
+    if (e.code === "Space") jump();
+});
+
+canvas.addEventListener("touchstart", () => {
+    jump();
+});
+
+/* ---------- BACKGROUND ---------- */
+let bgX = 0;
+function drawBackground() {
+    bgX -= gameSpeed / 3;
+    if (bgX <= -canvas.width) bgX = 0;
+
+    ctx.fillStyle = "#ffeaa7";
+    ctx.fillRect(bgX, canvas.height - 100, canvas.width, 100);
+    ctx.fillRect(bgX + canvas.width, canvas.height - 100, canvas.width, 100);
+}
+
+/* ---------- PLAYER ---------- */
+function drawPlayer() {
+    ctx.drawImage(playerImg, player.x, player.y, player.width, player.height);
+}
+
+function updatePlayer() {
+    player.velocityY += gravity;
+    player.y += player.velocityY;
+
+    if (player.y > canvas.height - 100 - player.height) {
+        player.y = canvas.height - 100 - player.height;
+        player.velocityY = 0;
+        player.jumping = false;
+    }
+}
+
+/* ---------- OBSTACLES ---------- */
+let obstacles = [];
+
+function spawnObstacle() {
+    obstacles.push({
+        x: canvas.width,
+        width: 60,
+        height: 80
+    });
+}
+
+function drawObstacles() {
+    ctx.fillStyle = "#ff7675";
+    obstacles.forEach(o => {
+        ctx.fillRect(o.x, canvas.height - 100 - o.height, o.width, o.height);
+    });
+}
+
+function updateObstacles() {
+    obstacles.forEach(o => {
+        o.x -= gameSpeed;
+
+        if (
+            player.x < o.x + o.width &&
+            player.x + player.width > o.x &&
+            player.y + player.height > canvas.height - 100 - o.height
+        ) {
+            endGame();
+        }
+    });
+
+    obstacles = obstacles.filter(o => o.x + o.width > 0);
+}
+
+/* ---------- SPRINKLES ---------- */
+let sprinkles = [];
+
+function spawnSprinkle() {
+    sprinkles.push({
+        x: canvas.width,
+        y: canvas.height - 200 - Math.random() * 200,
+        size: 10
+    });
+}
+
+function drawSprinkles() {
+    ctx.fillStyle = "yellow";
+    sprinkles.forEach(s => {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+        ctx.fill();
+    });
+}
+
+function updateSprinkles() {
+    sprinkles.forEach(s => {
+        s.x -= gameSpeed;
+
+        if (
+            player.x < s.x + s.size &&
+            player.x + player.width > s.x &&
+            player.y < s.y + s.size &&
+            player.y + player.height > s.y
+        ) {
+            score++;
+            collectSound.play();
+            s.collected = true;
+
+            if (score % 10 === 0) {
+                activateFreeze();
+            }
+        }
+    });
+
+    sprinkles = sprinkles.filter(s => !s.collected && s.x > 0);
+}
+
+/* ---------- POWER UPS ---------- */
+function activateFreeze() {
+    freezeTimer = 300;
+    gameSpeed = 2;
+    powerSound.play();
+}
+
+function activateMegaJump() {
+    megaJump = true;
+    powerSound.play();
+    setTimeout(() => megaJump = false, 5000);
+}
+
+/* ---------- DIFFICULTY SCALING ---------- */
+function updateDifficulty() {
+    if (freezeTimer > 0) {
+        freezeTimer--;
+        if (freezeTimer === 0) gameSpeed = baseSpeed;
+    } else {
+        gameSpeed = baseSpeed + score / 5;
+    }
+}
+
+/* ---------- GAME LOOP ---------- */
+function gameLoop() {
+    if (!gameRunning) return;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    drawBackground();
+    updatePlayer();
+    updateObstacles();
+    updateSprinkles();
+    updateDifficulty();
+
+    drawPlayer();
+    drawObstacles();
+    drawSprinkles();
+
+    requestAnimationFrame(gameLoop);
+}
+
+/* ---------- GAME CONTROL ---------- */
+function endGame() {
+    gameRunning = false;
+    gameOverSound.play();
+    document.getElementById("gameOver").style.display = "block";
+
+    if (score > highScore) {
+        localStorage.setItem("fluffleHighScore", score);
+    }
+}
+
+function restartGame() {
+    obstacles = [];
+    sprinkles = [];
+    score = 0;
+    gameSpeed = baseSpeed;
+    player.y = canvas.height - 150;
+    player.velocityY = 0;
+    document.getElementById("ui").innerHTML =
+        "Score: 0<br>High Score: " + localStorage.getItem("fluffleHighScore");
+
+    document.getElementById("gameOver").style.display = "none";
+    gameRunning = true;
+    gameLoop();
+}
+
+/* ---------- SPAWN TIMERS ---------- */
+setInterval(() => { if (gameRunning) spawnObstacle(); }, 2000);
+setInterval(() => { if (gameRunning) spawnSprinkle(); }, 1200);
+setInterval(() => { if (gameRunning && Math.random() < 0.3) activateMegaJump(); }, 15000);
+
+gameLoop();
+</script>
+</body>
+</html>
